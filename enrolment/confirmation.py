@@ -65,9 +65,21 @@ def _start_approval_workflow(
     custom_filters,
     benefit_plan,
 ):
+    _approval_ownership(
+        {
+            "benefit_plan_id": str(benefit_plan.id),
+            "benefit_plan_is_shared": False,
+        },
+        {
+            "benefit_plan_id": str(benefit_plan.id),
+            "data_upload_id": str(upload_record.data_upload_id),
+        },
+        upload_record,
+    )
     task_result = TaskService(user).create({
         "source": "import_valid_items",
         "entity": upload_record,
+        "benefit_plan_id": str(benefit_plan.id),
         "status": Task.Status.RECEIVED,
         "executor_action_event": TasksManagementConfig.default_executor_event,
         "business_event": business_event,
@@ -339,6 +351,75 @@ def _submission_date(upload_record):
     return submitted.date()
 
 
+def _approval_ownership(task, task_data, upload_record=None):
+    """Validate immutable Task ownership against enrolment staging metadata."""
+    benefit_plan_id = task_data.get("benefit_plan_id")
+    upload_id = task_data.get("data_upload_id")
+    if not benefit_plan_access_control_enabled():
+        return benefit_plan_id, upload_id
+
+    task_plan_id = task.get("benefit_plan_id")
+    if task.get("benefit_plan_is_shared") or not task_plan_id:
+        raise ValidationError(
+            "Enrolment approval Tasks must be owned by one Benefit Plan."
+        )
+    if not benefit_plan_id or str(task_plan_id) != str(benefit_plan_id):
+        raise ValidationError(
+            "Enrolment Task ownership does not match its Benefit Plan metadata."
+        )
+    if not upload_id:
+        raise ValidationError("Enrolment Task upload metadata is required.")
+
+    if upload_record is not None:
+        if upload_record.is_deleted or upload_record.workflow != "Enrollment":
+            raise ValidationError("Enrolment Task upload record is invalid.")
+        if str(upload_record.benefit_plan_id) != str(benefit_plan_id):
+            raise ValidationError(
+                "Enrolment upload ownership does not match the Task Benefit Plan."
+            )
+        if str(upload_record.data_upload_id) != str(upload_id):
+            raise ValidationError(
+                "Enrolment staged data does not match the Task upload metadata."
+            )
+    return benefit_plan_id, upload_id
+
+
+def _authorize_enrolment_task_completion(**kwargs):
+    """Authorize and validate an enrolment approval before Task state changes."""
+    if not benefit_plan_access_control_enabled():
+        return
+
+    service = kwargs.get("cls_")
+    signal_data = kwargs.get("data") or []
+    positional = signal_data[0] if signal_data else ()
+    obj_data = positional[0] if positional else None
+    if not isinstance(obj_data, dict) or not obj_data.get("id"):
+        return
+
+    task = Task.objects.filter(id=obj_data["id"], is_deleted=False).first()
+    if task is None or task.business_event not in {
+        EnrolmentConfig.validation_enrollment,
+        EnrolmentConfig.validation_group_enrollment,
+    }:
+        return
+
+    task_data = task.json_ext or {}
+    task_values = {
+        "benefit_plan_id": task.benefit_plan_id,
+        "benefit_plan_is_shared": task.benefit_plan_is_shared,
+    }
+    benefit_plan_id, upload_id = _approval_ownership(task_values, task_data)
+    user = getattr(service, "user", None)
+    require_benefit_plan_access(user, benefit_plan_id)
+
+    upload_record = BenefitPlanDataUploadRecords.objects.get(
+        id=task.entity_id,
+        is_deleted=False,
+    )
+    _approval_ownership(task_values, task_data, upload_record)
+    require_benefit_plan_upload_access(user, upload_id, benefit_plan_id)
+
+
 @transaction.atomic
 def on_task_complete_enrolment(**kwargs):
     """Complete an approved enrollment task inside the Enrolment module."""
@@ -361,11 +442,10 @@ def on_task_complete_enrolment(**kwargs):
     task_data = task.get("json_ext") or {}
     upload_record = None
     try:
-        upload_record = BenefitPlanDataUploadRecords.objects.get(
-            id=task["entity_id"]
-        )
         user = User.objects.get(id=data["user"]["id"])
-        upload_id = task_data["data_upload_id"]
+        benefit_plan_id, upload_id = _approval_ownership(task, task_data)
+        upload_record = BenefitPlanDataUploadRecords.objects.get(id=task["entity_id"])
+        _approval_ownership(task, task_data, upload_record)
         status = task_data["beneficiary_status"]
         custom_filters = task_data.get("custom_filters") or []
 
@@ -377,7 +457,7 @@ def on_task_complete_enrolment(**kwargs):
         with transaction.atomic(), ages_on(_submission_date(upload_record)), \
                 profile_as_submitted(task_data.get("programme_profile")):
             benefit_plan = BenefitPlan.objects.select_for_update().get(
-                id=task_data["benefit_plan_id"]
+                id=benefit_plan_id
             )
             if business_event == EnrolmentConfig.validation_enrollment:
                 _complete_individual_approval(
