@@ -6,6 +6,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from individual.models import Individual, IndividualDataSource
+from social_protection.benefit_plan_access import (
+    benefit_plan_access_control_enabled,
+    require_benefit_plan_access,
+    require_benefit_plan_upload_access,
+)
 from social_protection.models import (
     Beneficiary,
     BenefitPlan,
@@ -91,6 +96,7 @@ def _start_approval_workflow(
 @transaction.atomic
 def confirm_individual_enrolment(custom_filters, benefit_plan_id, status, user):
     benefit_plan = BenefitPlan.objects.select_for_update().get(id=benefit_plan_id)
+    require_benefit_plan_access(user, benefit_plan.id)
     from enrolment.services import build_individual_enrolment_selection
 
     result = build_individual_enrolment_selection(
@@ -144,6 +150,7 @@ def confirm_individual_enrolment(custom_filters, benefit_plan_id, status, user):
 @transaction.atomic
 def confirm_group_enrolment(custom_filters, benefit_plan_id, status, user):
     benefit_plan = BenefitPlan.objects.select_for_update().get(id=benefit_plan_id)
+    require_benefit_plan_access(user, benefit_plan.id)
     from enrolment.services import build_group_enrolment_selection
 
     result = build_group_enrolment_selection(

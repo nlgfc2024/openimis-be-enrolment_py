@@ -254,8 +254,9 @@ class EnrolmentService:
     ):
         from enrolment.confirmation import confirm_individual_enrolment
 
+        acting_user = user or self.user
         return confirm_individual_enrolment(
-            custom_filters, benefit_plan_id, status, user or self.user
+            custom_filters, benefit_plan_id, status, acting_user
         )
 
     @register_service_signal("enrolment_service.select_groups_to_benefit_plan")
@@ -264,8 +265,9 @@ class EnrolmentService:
     ):
         from enrolment.confirmation import confirm_group_enrolment
 
+        acting_user = user or self.user
         return confirm_group_enrolment(
-            custom_filters, benefit_plan_id, status, user or self.user
+            custom_filters, benefit_plan_id, status, acting_user
         )
 
 
