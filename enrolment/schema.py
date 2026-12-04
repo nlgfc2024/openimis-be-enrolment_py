@@ -6,7 +6,7 @@ from django.core.exceptions import PermissionDenied
 
 from individual.apps import IndividualConfig
 from social_protection.apps import SocialProtectionConfig
-from social_protection.models import BenefitPlan
+from social_protection.benefit_plan_access import require_benefit_plan_access
 from individual.gql_queries import GroupGQLType, IndividualGQLType
 from core.schema import OrderedDjangoFilterConnectionField
 
@@ -20,6 +20,7 @@ from enrolment.gql_types import (
     ProgrammeProfileGQLType,
 )
 from enrolment.profiles import programme_profile_for_phase
+from enrolment.criteria import load_enrolment_phase
 from enrolment.services import (
     build_group_enrolment_selection,
     build_group_enrolment_summary,
@@ -73,11 +74,10 @@ class Query(graphene.ObjectType):
             info.context.user,
             SocialProtectionConfig.gql_benefit_plan_search_perms,
         )
-        benefit_plan = BenefitPlan.objects.filter(
-            id=kwargs["benefitPlanId"], is_deleted=False,
-        ).first()
-        if benefit_plan is None:
-            return None
+        benefit_plan = load_enrolment_phase(
+            kwargs["benefitPlanId"], kwargs["status"]
+        )
+        require_benefit_plan_access(info.context.user, benefit_plan.id)
         return ProgrammeProfileGQLType(
             **programme_profile_for_phase(benefit_plan, kwargs["status"])
         )
@@ -87,11 +87,16 @@ class Query(graphene.ObjectType):
             info.context.user,
             IndividualConfig.gql_individual_search_perms,
         )
+        benefit_plan = load_enrolment_phase(
+            kwargs["benefitPlanId"], kwargs["status"], "INDIVIDUAL"
+        )
+        require_benefit_plan_access(info.context.user, benefit_plan.id)
         return IndividualSummaryEnrolmentGQLType(**build_individual_enrolment_summary(
             kwargs.get("customFilters"),
             kwargs.get("benefitPlanId"),
             kwargs.get("status"),
             info.context.user,
+            benefit_plan=benefit_plan,
         ))
 
     def resolve_enrolment_individual_candidate(self, info, **kwargs):
@@ -99,12 +104,17 @@ class Query(graphene.ObjectType):
             info.context.user,
             IndividualConfig.gql_individual_search_perms,
         )
+        benefit_plan = load_enrolment_phase(
+            kwargs["benefitPlanId"], kwargs["status"], "INDIVIDUAL"
+        )
+        require_benefit_plan_access(info.context.user, benefit_plan.id)
         selection = build_individual_enrolment_selection(
             kwargs.get("customFilters"),
             kwargs.get("benefitPlanId"),
             kwargs.get("status"),
             info.context.user,
             materialize_selected_ids=False,
+            benefit_plan=benefit_plan,
         )
         return gql_optimizer.query(
             selection["individuals_not_assigned_to_selected_programme"],
@@ -116,11 +126,16 @@ class Query(graphene.ObjectType):
             info.context.user,
             IndividualConfig.gql_group_search_perms,
         )
+        benefit_plan = load_enrolment_phase(
+            kwargs["benefitPlanId"], kwargs["status"], "GROUP"
+        )
+        require_benefit_plan_access(info.context.user, benefit_plan.id)
         return GroupSummaryEnrolmentGQLType(**build_group_enrolment_summary(
             kwargs.get("customFilters"),
             kwargs.get("benefitPlanId"),
             kwargs.get("status"),
             info.context.user,
+            benefit_plan=benefit_plan,
         ))
 
     def resolve_enrolment_group_candidate(self, info, **kwargs):
@@ -128,12 +143,17 @@ class Query(graphene.ObjectType):
             info.context.user,
             IndividualConfig.gql_group_search_perms,
         )
+        benefit_plan = load_enrolment_phase(
+            kwargs["benefitPlanId"], kwargs["status"], "GROUP"
+        )
+        require_benefit_plan_access(info.context.user, benefit_plan.id)
         selection = build_group_enrolment_selection(
             kwargs.get("customFilters"),
             kwargs.get("benefitPlanId"),
             kwargs.get("status"),
             info.context.user,
             materialize_selected_ids=False,
+            benefit_plan=benefit_plan,
         )
         return gql_optimizer.query(
             selection["groups_not_assigned_to_selected_programme"],

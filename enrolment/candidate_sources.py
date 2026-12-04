@@ -15,12 +15,18 @@ from enrolment.membership import (
 from enrolment.profiles import apply_profile_eligibility
 
 
+def _require_authenticated_user(user, candidate_label):
+    if user is None or user.is_anonymous:
+        raise PermissionDenied(
+            f"An authenticated user is required for {candidate_label} enrollment."
+        )
+
+
 class IndividualCandidateSource:
     phase_type = "INDIVIDUAL"
 
     def authorized_queryset(self, user=None):
-        if user is None or user.is_anonymous:
-            raise PermissionDenied("An authenticated user is required for individual enrollment.")
+        _require_authenticated_user(user, "individual")
         queryset = Individual.objects.filter(is_deleted=False)
         return Individual.get_queryset(queryset, user).distinct()
 
@@ -28,6 +34,7 @@ class IndividualCandidateSource:
         self, custom_filters, benefit_plan_id, status, user=None, *,
         benefit_plan=None, selection_context=None,
     ):
+        _require_authenticated_user(user, "individual")
         # Row security must be applied before criteria, ranking, counting, or
         # pagination so no later operation can widen the authorized population.
         query = self.authorized_queryset(user)
@@ -62,6 +69,7 @@ class GroupCandidateSource:
     phase_type = "GROUP"
 
     def authorized_queryset(self, user=None):
+        _require_authenticated_user(user, "household")
         queryset = Group.objects.filter(is_deleted=False)
         return scoped_groups(queryset, user).distinct()
 
@@ -69,6 +77,7 @@ class GroupCandidateSource:
         self, custom_filters, benefit_plan_id, status, user=None, *,
         benefit_plan=None, selection_context=None,
     ):
+        _require_authenticated_user(user, "household")
         authorized = self.authorized_queryset(user)
         benefit_plan = benefit_plan or load_enrolment_phase(benefit_plan_id, status, self.phase_type)
         query = authorized.filter(data_source_q(benefit_plan_data_source(benefit_plan))).annotate(
