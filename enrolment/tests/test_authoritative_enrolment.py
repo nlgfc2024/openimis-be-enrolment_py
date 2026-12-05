@@ -1,4 +1,5 @@
 from datetime import date
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 from django.core.exceptions import ValidationError
@@ -922,10 +923,14 @@ class EnrollmentPreviewResolverTest(SimpleTestCase):
 
     @patch("enrolment.schema.gql_optimizer.query")
     @patch("enrolment.schema.build_individual_enrolment_selection")
+    @patch("enrolment.schema.require_benefit_plan_access")
+    @patch("enrolment.schema.load_enrolment_phase")
     @patch("enrolment.schema._check_permissions")
     def test_individual_preview_is_derived_server_side(
-        self, check_permissions, build_selection, optimize
+        self, check_permissions, load_phase, require_access, build_selection, optimize
     ):
+        plan = SimpleNamespace(id="plan-id")
+        load_phase.return_value = plan
         selected = Mock()
         build_selection.return_value = {
             "individuals_not_assigned_to_selected_programme": selected,
@@ -945,16 +950,22 @@ class EnrollmentPreviewResolverTest(SimpleTestCase):
             "ACTIVE",
             self.info.context.user,
             materialize_selected_ids=False,
+            benefit_plan=plan,
         )
+        require_access.assert_called_once_with(self.info.context.user, plan.id)
         optimize.assert_called_once_with(selected, self.info)
         self.assertIs(result, selected)
 
     @patch("enrolment.schema.gql_optimizer.query")
     @patch("enrolment.schema.build_group_enrolment_selection")
+    @patch("enrolment.schema.require_benefit_plan_access")
+    @patch("enrolment.schema.load_enrolment_phase")
     @patch("enrolment.schema._check_permissions")
     def test_group_preview_is_derived_server_side(
-        self, check_permissions, build_selection, optimize
+        self, check_permissions, load_phase, require_access, build_selection, optimize
     ):
+        plan = SimpleNamespace(id="plan-id")
+        load_phase.return_value = plan
         selected = Mock()
         build_selection.return_value = {
             "groups_not_assigned_to_selected_programme": selected,
@@ -974,7 +985,9 @@ class EnrollmentPreviewResolverTest(SimpleTestCase):
             "POTENTIAL",
             self.info.context.user,
             materialize_selected_ids=False,
+            benefit_plan=plan,
         )
+        require_access.assert_called_once_with(self.info.context.user, plan.id)
         optimize.assert_called_once_with(selected, self.info)
         self.assertIs(result, selected)
 

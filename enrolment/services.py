@@ -145,7 +145,7 @@ def build_group_enrolment_selection(
 
 
 def build_individual_enrolment_summary(
-    custom_filters, benefit_plan_id, status, user=None
+    custom_filters, benefit_plan_id, status, user=None, *, benefit_plan=None
 ):
     selection = build_individual_enrolment_selection(
         custom_filters,
@@ -153,6 +153,7 @@ def build_individual_enrolment_summary(
         status,
         user,
         materialize_selected_ids=False,
+        benefit_plan=benefit_plan,
     )
     query = selection["individual_query_with_filters"]
     active_assignment = Beneficiary.objects.filter(
@@ -183,7 +184,7 @@ def build_individual_enrolment_summary(
 
 
 def build_group_enrolment_summary(
-    custom_filters, benefit_plan_id, status, user=None
+    custom_filters, benefit_plan_id, status, user=None, *, benefit_plan=None
 ):
     selection = build_group_enrolment_selection(
         custom_filters,
@@ -191,6 +192,7 @@ def build_group_enrolment_summary(
         status,
         user,
         materialize_selected_ids=False,
+        benefit_plan=benefit_plan,
     )
     query = selection["group_query_with_filters"]
     active_assignment = GroupBeneficiary.objects.filter(
@@ -252,8 +254,9 @@ class EnrolmentService:
     ):
         from enrolment.confirmation import confirm_individual_enrolment
 
+        acting_user = user or self.user
         return confirm_individual_enrolment(
-            custom_filters, benefit_plan_id, status, user or self.user
+            custom_filters, benefit_plan_id, status, acting_user
         )
 
     @register_service_signal("enrolment_service.select_groups_to_benefit_plan")
@@ -262,8 +265,9 @@ class EnrolmentService:
     ):
         from enrolment.confirmation import confirm_group_enrolment
 
+        acting_user = user or self.user
         return confirm_group_enrolment(
-            custom_filters, benefit_plan_id, status, user or self.user
+            custom_filters, benefit_plan_id, status, acting_user
         )
 
 

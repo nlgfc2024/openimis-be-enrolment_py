@@ -302,7 +302,7 @@ class DistrictEnrollmentQueryTest(ProfileRankingMixin, TestCase):
         from enrolment.candidate_sources import GROUP_SOURCE
 
         with (
-            patch("enrolment.services.load_enrolment_phase", wraps=criteria.load_enrolment_phase) as load,
+            patch("enrolment.schema.load_enrolment_phase", wraps=criteria.load_enrolment_phase) as load,
             patch("enrolment.criteria.load_enrolment_phase", wraps=criteria.load_enrolment_phase) as reload,
             patch("enrolment.district.check_district_access", wraps=district.check_district_access) as access,
             patch.object(GROUP_SOURCE, "authorized_queryset", wraps=GROUP_SOURCE.authorized_queryset) as scope,

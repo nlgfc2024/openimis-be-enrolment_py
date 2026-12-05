@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -6,11 +7,12 @@ from django.test import SimpleTestCase, override_settings
 
 from enrolment.candidate_sources import GROUP_SOURCE, INDIVIDUAL_SOURCE
 from enrolment.criteria import merge_enrolment_criteria
-
 from enrolment.services import (
     EnrolmentService,
+    build_group_enrolment_queryset,
     build_group_enrolment_selection,
     build_group_enrolment_summary,
+    build_individual_enrolment_queryset,
     build_individual_enrolment_selection,
     build_individual_enrolment_summary,
 )
@@ -21,7 +23,98 @@ from individual.tests.test_helpers import (
     create_group,
     add_individual_to_group,
 )
+from social_protection.apps import SocialProtectionConfig
 from social_protection.tests.test_helpers import create_benefit_plan
+
+
+class BenefitPlanAccessEnforcementTest(SimpleTestCase):
+    def setUp(self):
+        self.user = Mock()
+        self.user.is_anonymous = False
+
+    def _denied(self):
+        return patch(
+            "social_protection.benefit_plan_access.can_access_benefit_plan",
+            return_value=False,
+        )
+
+    def test_five_graphql_entry_points_authorize_the_loaded_plan(self):
+        from enrolment.schema import Query
+
+        plan = SimpleNamespace(id="inaccessible-plan")
+        info = SimpleNamespace(context=SimpleNamespace(user=self.user))
+        calls = (
+            ("resolve_enrolment_programme_profile", "enrolment.schema.programme_profile_for_phase"),
+            ("resolve_individual_enrollment_summary", "enrolment.schema.build_individual_enrolment_summary"),
+            ("resolve_group_enrollment_summary", "enrolment.schema.build_group_enrolment_summary"),
+            ("resolve_enrolment_individual_candidate", "enrolment.schema.build_individual_enrolment_selection"),
+            ("resolve_enrolment_group_candidate", "enrolment.schema.build_group_enrolment_selection"),
+        )
+        for resolver_name, downstream_path in calls:
+            with self.subTest(resolver=resolver_name), self._denied(), patch(
+                "enrolment.schema._check_permissions"
+            ), patch(
+                "enrolment.schema.load_enrolment_phase",
+                return_value=plan,
+            ) as load_phase, patch(downstream_path) as downstream:
+                with self.assertRaisesMessage(
+                    PermissionDenied, "Benefit Plan access is required."
+                ):
+                    getattr(Query(), resolver_name)(
+                        info,
+                        benefitPlanId=plan.id,
+                        status="ACTIVE",
+                        customFilters=[],
+                    )
+                load_phase.assert_called_once()
+                downstream.assert_not_called()
+
+    def test_service_entry_points_delegate_to_authorized_confirmations(self):
+        service = EnrolmentService(self.user)
+        calls = (
+            (
+                service.select_individuals_to_benefit_plan.__wrapped__,
+                "enrolment.confirmation.confirm_individual_enrolment",
+            ),
+            (
+                service.select_groups_to_benefit_plan.__wrapped__,
+                "enrolment.confirmation.confirm_group_enrolment",
+            ),
+        )
+        for method, confirmation_path in calls:
+            with self.subTest(method=method.__name__), patch(
+                confirmation_path
+            ) as confirm:
+                method(
+                    service,
+                    [],
+                    "inaccessible-plan",
+                    "ACTIVE",
+                    self.user,
+                )
+                confirm.assert_called_once_with(
+                    [], "inaccessible-plan", "ACTIVE", self.user
+                )
+
+    def test_shared_candidate_registry_is_not_scoped_by_plan_assignment(self):
+        expected = Mock()
+        with self._denied(), patch(
+            "enrolment.candidate_sources.Individual.get_queryset",
+            return_value=expected,
+        ) as get_queryset:
+            queryset = INDIVIDUAL_SOURCE.authorized_queryset(self.user)
+        get_queryset.assert_called_once()
+        self.assertIs(queryset, expected.distinct.return_value)
+
+    def test_internal_selection_is_not_a_duplicate_authorization_boundary(self):
+        with self._denied(), patch(
+            "enrolment.services.load_enrolment_phase",
+            side_effect=ValidationError("selection continued"),
+        ):
+            with self.assertRaisesMessage(ValidationError, "selection continued"):
+                build_individual_enrolment_selection(
+                    [], "unassigned-plan", "ACTIVE", self.user
+                )
 
 
 class CandidateAuthenticationTest(SimpleTestCase):
