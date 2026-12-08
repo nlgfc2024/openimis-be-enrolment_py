@@ -234,11 +234,7 @@ class EnrolmentConfirmationTest(ProfileRankingMixin, IndividualGQLTestCase):
     @patch.object(
         EnrolmentConfig, "enable_maker_checker_logic_enrollment", True
     )
-    @patch(
-        "enrolment.confirmation.BeneficiaryImportService."
-        "synchronize_data_for_reporting"
-    )
-    def test_approved_individual_workflow_persists_beneficiary(self, _synchronize):
+    def test_approved_individual_workflow_persists_beneficiary(self):
         plan = self._plan("INDIVIDUAL", "approved-individual")
         individual = create_verified_individual(
             self.admin_user.username,
@@ -261,6 +257,8 @@ class EnrolmentConfirmationTest(ProfileRankingMixin, IndividualGQLTestCase):
         result = TaskService(self.admin_user).complete_task({"id": task.id})
 
         self.assertTrue(result["success"])
+        task.refresh_from_db()
+        self.assertEqual(task.status, Task.Status.COMPLETED)
         self.assertTrue(
             Beneficiary.objects.filter(
                 individual=individual,
@@ -269,6 +267,12 @@ class EnrolmentConfirmationTest(ProfileRankingMixin, IndividualGQLTestCase):
                 is_deleted=False,
             ).exists()
         )
+        individual.refresh_from_db()
+        beneficiary = Beneficiary.objects.get(
+            individual=individual, benefit_plan=plan, is_deleted=False
+        )
+        self.assertEqual(individual.json_ext["report_synch"], "true")
+        self.assertEqual(beneficiary.json_ext["report_synch"], "true")
 
     @patch.object(
         EnrolmentConfig, "enable_maker_checker_logic_enrollment", True

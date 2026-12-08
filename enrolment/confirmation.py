@@ -282,7 +282,7 @@ def _complete_individual_approval(
     )
     BeneficiaryImportService(user).synchronize_data_for_reporting(
         upload_id=upload_id,
-        benefit_plan=str(benefit_plan.id),
+        benefit_plan=benefit_plan,
     )
 
 
